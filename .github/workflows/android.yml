@@ -43,12 +43,21 @@ jobs:
       - name: Build release APK
         run: flutter build apk --release 2>&1 | tee build.log
 
-      - name: APK facts
+      - name: Locate APK and print facts
+        id: apk
+        shell: bash
         run: |
-          APK=build/app/outputs/flutter-apk/app-release.apk
-          ls -la $APK
-          sha256sum $APK
-          unzip -l $APK | grep -E 'lib/(arm64-v8a|armeabi-v7a|x86_64)' | head -5 || true
+          set +e
+          APK=$(find build -name '*.apk' -type f | head -n 1)
+          echo "APK path: $APK"
+          if [ -z "$APK" ]; then echo 'NO APK FOUND'; find build -maxdepth 6 | head -50; exit 1; fi
+          mkdir -p dist
+          cp "$APK" dist/javis.apk
+          ls -la dist/javis.apk
+          sha256sum dist/javis.apk | tee dist/javis.apk.sha256
+          unzip -l dist/javis.apk | grep -E 'lib/[^/]+/' | awk '{print $4}' | cut -d/ -f2 | sort -u | tee dist/abis.txt
+          echo "apk=dist/javis.apk" >> $GITHUB_OUTPUT
+          exit 0
 
       - name: Upload build logs
         if: always()
@@ -65,13 +74,16 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: javis-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+          path: dist/
 
-      - name: Publish test release (debug-signed, for sideloading)
+      - name: Publish test release (sideload, not production-signed)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: test-${{ github.run_number }}
           name: JAVIS test build ${{ github.run_number }}
           prerelease: true
-          body: Automated test build from branch claude/javis-completion. Not production-signed. Untested on a physical phone until you confirm.
-          files: build/app/outputs/flutter-apk/app-release.apk
+          body: Automated test build from branch claude/javis-completion. Release build signed with the project's configured key (not a production store key). Untested on a physical phone until you confirm. ABIs and SHA-256 are in the attached files.
+          files: |
+            dist/javis.apk
+            dist/javis.apk.sha256
+            dist/abis.txt
